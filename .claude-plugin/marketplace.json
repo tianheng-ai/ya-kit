@@ -1,0 +1,11 @@
+{
+  "name": "ya-kit",
+  "owner": { "name": "tianheng-ai" },
+  "plugins": [
+    {
+      "name": "ya-panes",
+      "source": "./plugins/ya-panes",
+      "description": "Decide, Prompt and Outputs side panes for a Claude Code session"
+    }
+  ]
+}

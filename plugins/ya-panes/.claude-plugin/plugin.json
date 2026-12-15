@@ -1,0 +1,39 @@
+{
+  "name": "ya-panes",
+  "version": "0.1.0",
+  "description": "Three side panes for a Claude Code session, trimmed from session-panes 0.29.0: Decide turns what each reply asks of you into choices and writes your answer, Prompt reviews the draft in the prompt box and puts a clearer rewrite back, Outputs lists the artifacts, markdown files and PDFs the session made.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "outputsTab": {
+      "type": "boolean",
+      "title": "Outputs tab",
+      "description": "Show the Outputs pane: the artifacts this session published and the markdown files it wrote.",
+      "default": true
+    },
+    "decideTab": {
+      "type": "boolean",
+      "title": "Decide tab",
+      "description": "Show the Decide pane: after each reply, Haiku turns what Claude asks you to decide into multiple-choice questions; you pick, and Sonnet writes your answer into the prompt box. Past rounds stay in the pane.",
+      "default": true
+    },
+    "decideAutoSend": {
+      "type": "boolean",
+      "title": "Decide sends the answer",
+      "description": "After the Decide pane writes up your picks and finds no contradiction with earlier ones, send the answer as your prompt. Off puts it in the prompt box for you to send.",
+      "default": true
+    },
+    "usageLog": {
+      "type": "boolean",
+      "title": "Usage log",
+      "description": "Write what happens in the Decide pane (questions asked, picks, skips, typed answers, edits before sending) to ~/.claude/usage-log/YYYY-MM.jsonl as events and counts, without the conversation's text. Pairs with the usage-log plugin.",
+      "default": false
+    },
+    "promptTab": {
+      "type": "boolean",
+      "title": "Prompt tab",
+      "description": "Show the Prompt pane: press Review (Opus or Sonnet) to check the draft in the prompt box for what Claude could misread, answer its choices, and have it rewrite the draft back into the box for you to send.",
+      "default": true
+    }
+  }
+}
