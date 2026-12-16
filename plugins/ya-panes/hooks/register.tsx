@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderSurface } from 'claude-code'
 
 import type { Earlier, ItemBranch, Made, Prompt, PromptReviews, ReviewModel, Round, Thread, ThreadMarks, TreeState, Worktree } from '../types'
-import { MODEL_NAMES, PROMPT, PROMPT_TITLE, answeredCount, cleanRewrite, draftBackground, newReview, parseReview as parsePromptReview, pickOption, reviewPrompt as promptReviewPrompt, rewritePrompt, withNote } from './prompt'
+import { type EarlierTurn, MODEL_NAMES, PROMPT, PROMPT_TITLE, answeredCount, cleanRewrite, draftBackground, newReview, parseReview as parsePromptReview, pickOption, reviewPrompt as promptReviewPrompt, rewritePrompt, withNote } from './prompt'
 import type { Gathered, Shelf } from './threads'
 import { draftRest, ASK_PROMPT, abText, answeredOf, answersOf, archive, decisionsOf, pendingOf, askPrompt, composePrompt, groupsOf, relatedPrompt, trailText, isSkipped, mergeDraft, newRound, noteOf, parseCompose, parseQuestions, togglePick, toggleSkip, useAlt, withNotes } from './decide'
 import { APPEND, LOG_DIR, changedShare, fingerprint, lineOf, monthOf } from './usage'
@@ -436,6 +436,25 @@ const sendAnyway = async ($: EngineInterface, surface: RenderSurface) => {
 
 const REVIEW_MODELS: ReviewModel[] = ['opus', 'sonnet']
 
+// The session's prompts before the recent turns, each with the lines History keeps for it: what was asked and what Claude
+// did. The list History already read is used; with History and Outputs off, the transcript is read here.
+const earlierTurns = async ($: EngineInterface, recent: Prompt[]): Promise<EarlierTurn[]> => {
+  let list = await read($, prompts)
+  if (!list.length) {
+    const path = await transcript($)
+    if (!path) return []
+    const { size } = await $.fs.stat(path)
+    list = promptsOf(await readLines(size, (offset, length) => $.fs.read(path, { offset, length })))
+  }
+  const skip = new Set(recent.slice(-3).map(p => p.uuid))
+  const firstRecent = recent.slice(-3)[0]?.at ?? ''
+  const asked = { ...(((await $.store.get('summaries')) ?? {}) as Record<string, string>), ...(await read($, summaries)) }
+  const did = { ...(((await $.store.get('works')) ?? {}) as Record<string, string>), ...(await read($, works)) }
+  return list
+    .filter(p => !skip.has(p.uuid) && (!firstRecent || p.at < firstRecent))
+    .map(p => ({ at: p.at, text: p.text, summary: asked[p.uuid], work: did[p.uuid] }))
+}
+
 const reviewDraft = async ($: EngineInterface, model: ReviewModel, isAgain = false) => {
   if (await read($, promptBusy)) return
   const draft = (await $.prompt.read().catch(() => ({ text: '' }))).text.trim()
@@ -451,7 +470,8 @@ const reviewDraft = async ($: EngineInterface, model: ReviewModel, isAgain = fal
   await update($, promptBusy, () => `review:${model}`)
   try {
     const known = held?.draft === draft ? Object.values(held.by)[0]?.background : undefined
-    const background = known ?? draftBackground(await lastTurns($).catch(() => []))
+    const recent = known === undefined ? await lastTurns($).catch(() => []) : []
+    const background = known ?? draftBackground(recent, await earlierTurns($, recent).catch(() => []))
     const r = await $.model.complete({ model, prompt: promptReviewPrompt(draft, background), maxTokens: 4000, effort: 'medium' })
     const parsed = r.isAnswered ? parsePromptReview(r.text) : undefined
     if (!parsed) {
@@ -540,24 +560,44 @@ const refresh = async ($: EngineInterface) => {
   }
 }
 
-const toggle = async ($: EngineInterface, p: Prompt) => {
-  const now = await update($, opened, list => (list.includes(p.uuid) ? list.filter(u => u !== p.uuid) : [...list, p.uuid]))
-  if (!now.includes(p.uuid)) return
+// The prompts whose reply is being summed up now, so a click and the end of a turn do not both ask Haiku.
+const summing = new Set<string>()
+
+// What Claude did for one prompt, in one to three sentences from Haiku: kept in the store, so each prompt is summed up once.
+const summarizeWork = async ($: EngineInterface, p: Prompt): Promise<boolean> => {
   const stored = ((await $.store.get('works')) ?? {}) as Record<string, string>
   if (stored[p.uuid]) {
     await update($, works, all => ({ ...all, [p.uuid]: stored[p.uuid]! }))
-    return
+    return true
   }
-  if ((await read($, works))[p.uuid]) return
-  const r = await $.model.complete({ model: 'haiku', prompt: workPrompt(p), maxTokens: 300, effort: 'low' })
-  if (!r.isAnswered) {
-    await update($, opened, list => list.filter(u => u !== p.uuid))
-    $.ui.toast('摘要失敗，再點一次重試')
-    return
+  if ((await read($, works))[p.uuid]) return true
+  if (summing.has(p.uuid)) return true
+  summing.add(p.uuid)
+  try {
+    const r = await $.model.complete({ model: 'haiku', prompt: workPrompt(p), maxTokens: 300, effort: 'low' })
+    if (!r.isAnswered) return false
+    const line = r.text.trim()
+    await update($, works, all => ({ ...all, [p.uuid]: line }))
+    const now = ((await $.store.get('works')) ?? {}) as Record<string, string>
+    await $.store.set('works', { ...now, [p.uuid]: line })
+    return true
+  } finally {
+    summing.delete(p.uuid)
   }
-  const line = r.text.trim()
-  await update($, works, all => ({ ...all, [p.uuid]: line }))
-  await $.store.set('works', { ...stored, [p.uuid]: line })
+}
+
+// When a turn ends, the reply to the last prompt is whole: it is summed up then, read fresh from the transcript.
+const summarizeLastTurn = async ($: EngineInterface) => {
+  const last = (await lastTurns($)).at(-1)
+  if (last?.uuid && last.work.trim()) await summarizeWork($, last)
+}
+
+const toggle = async ($: EngineInterface, p: Prompt) => {
+  const now = await update($, opened, list => (list.includes(p.uuid) ? list.filter(u => u !== p.uuid) : [...list, p.uuid]))
+  if (!now.includes(p.uuid)) return
+  if (await summarizeWork($, p)) return
+  await update($, opened, list => list.filter(u => u !== p.uuid))
+  $.ui.toast('摘要失敗，再點一次重試')
 }
 
 const SOURCES: [Thread['items'][number]['from'], string][] = [['decide', 'Decide'], ['chat', '聊天'], ['me', '手動勾'], ['review', 'Claude 檢查'], ['', '其他']]
@@ -1430,6 +1470,8 @@ export const register: Register = (on, options) => {
     if (tabs.decide && !e.agentId && !e.isAborted && e.answer.trim()) void askQuestions($, e.turnId, e.answer).catch(() => undefined)
     if (tabs.threads && !e.agentId && !e.isAborted && e.answer.trim()) void trackThreads($, e.answer, e.turnId).catch(() => undefined)
     else if (tabs.threads && !e.agentId) void pullShared($, true).catch(() => undefined)
+    // ya-panes：History 窗格關著，但 Prompt 檢查要讀之前每則提示的摘要，所以 Prompt 開著時也在每則回覆結束後做摘要（2026-12-16）
+    if ((tabs.history || tabs.prompt) && !e.agentId && !e.isAborted) void $.clock.sleep(1500).then(() => summarizeLastTurn($)).catch(() => undefined)
     return done
   })
 
