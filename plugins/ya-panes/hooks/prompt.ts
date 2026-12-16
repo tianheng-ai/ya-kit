@@ -12,13 +12,54 @@ const ASK_LIMIT = 600
 const WORK_LIMIT = 1200
 const LAST_WORK_LIMIT = 4000
 
+// One earlier prompt as History keeps it: a line on what was asked, and one on what Claude did, when Haiku has written them.
+export type EarlierTurn = { at: string; text: string; summary?: string; work?: string }
+
+const FIRST_LIMIT = 600
+const EARLIER_LINE = 60
+const EARLIER_WORK = 160
+const EARLIER_LIMIT = 6000
+
+const clock = (at: string): string => {
+  const d = new Date(at)
+  return Number.isNaN(d.getTime()) ? '' : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} `
+}
+
+const oneLine = (text: string, limit: number): string => {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`
+}
+
+// The whole session before the recent turns, one line a prompt: the first prompt in full, as it says what the session is
+// for, and when the lines run long, the middle ones are left out, never the first or the newest.
+export const earlierBackground = (earlier: EarlierTurn[]): string => {
+  if (!earlier.length) return ''
+  const [first, ...rest] = earlier
+  const head = `- ${clock(first!.at)}第一則提問：${clip(first!.text.trim(), FIRST_LIMIT)}${first!.work ? `\n  → ${oneLine(first!.work, EARLIER_WORK)}` : ''}`
+  const lines = rest.map(t => `- ${clock(t.at)}${oneLine(t.summary || t.text, EARLIER_LINE)}${t.work ? ` → ${oneLine(t.work, EARLIER_WORK)}` : ''}`)
+  // Leave out `drop` lines from the middle: a third of what stays is the oldest, the rest the newest.
+  const keep = (drop: number): string[] => {
+    const stays = lines.length - drop
+    const old = Math.floor(stays / 3)
+    const middle = drop ? [`- …（中間省略 ${drop} 則）`] : []
+    return [...lines.slice(0, old), ...middle, ...lines.slice(lines.length - (stays - old))]
+  }
+  let drop = 0
+  while (drop < lines.length && head.length + keep(drop).join('\n').length > EARLIER_LIMIT) drop += 1
+  const body = keep(drop)
+  return [head, ...body].join('\n')
+}
+
 // The turns before the draft, with Claude's reply to each: the draft has not been sent, so the last turn's reply is the
-// one it answers, and it gets the most room.
-export const draftBackground = (turns: { text: string; work: string }[]): string =>
-  turns
+// one it answers, and it gets the most room. Earlier prompts, when given, come first as one line each.
+export const draftBackground = (turns: { text: string; work: string }[], earlier: EarlierTurn[] = []): string => {
+  const recent = turns
     .slice(-BACKGROUND_TURNS)
     .map((t, n, list) => `使用者：${clip(t.text, ASK_LIMIT)}\nClaude：${clip(t.work, n === list.length - 1 ? LAST_WORK_LIMIT : WORK_LIMIT) || '（沒有紀錄）'}`)
     .join('\n\n')
+  const before = earlierBackground(earlier)
+  return before ? `【這個 session 更早的提問，由舊到新；→ 後面是 Claude 做了什麼】\n${before}\n\n【最近幾輪的完整對話】\n${recent}` : recent
+}
 
 export const MODEL_NAMES: Record<ReviewModel, string> = { opus: 'Opus', sonnet: 'Sonnet' }
 
@@ -45,6 +86,7 @@ ${RULES}
 
 怎麼判斷：
 - 前幾輪的對話是背景，最後一段是 Claude 剛給的回覆，草稿通常就是在回它。草稿裡的代稱如果在前幾輪對得到（例如「第 2 點」就是 Claude 最後那則回覆的第 2 點），就不算問題。
+- 背景可能分兩段：「更早的提問」是整個 session 的來龍去脈，每則只有一行摘要；「最近幾輪」是完整對話。代稱在最近幾輪對不到時，到更早的提問裡找，找得到就不算問題。兩段都對不到才出題，不要把它當成最近幾輪裡看起來像的東西。
 - 只抓使用者才知道的事。Claude 讀 repo 就查得到的事（程式碼在哪、用什麼語言）不要問。
 - 草稿已經夠清楚就不要硬挑毛病；短的提問（例如「繼續」「好」「跑測試」）在背景下意思清楚就是好提問。
 - 草稿在回應 Claude 最後那則回覆的提議或問題（例如「好，照這樣改」「抽 20 筆給我看」「做成 artifact」），回覆裡已經講了要怎麼做，就算清楚，不要再問細節（要放哪些內容、新開還是更新、格式），那些 Claude 照回覆的做法就好。
@@ -150,7 +192,7 @@ export const REWRITE_PROMPT = `把使用者在 Claude Code 輸入框打的草稿
 規則：
 - 保留使用者的意思、語氣和用字習慣，用第一人稱，寫給 Claude 看。不要加客套話、角色扮演、「請一步一步想」。
 - 只用草稿、使用者的回答和前幾輪背景裡有的資訊；沒有的事不要自己補，也不要替使用者做決定。沒回答的問題，就照草稿原本的意思寫，不要硬加。
-- 把代稱換成明確的名稱（前幾輪對得到才換）。目標、範圍、限制、怎樣算完成，有資訊就寫清楚。
+- 把代稱換成明確的名稱：背景（更早的提問或最近幾輪）裡確定對得到才換；對不到或不確定就保留原字，不要換成最近幾輪裡看起來像的東西。目標、範圍、限制、怎樣算完成，有資訊就寫清楚。
 - 草稿本來就短又清楚的部分不要拉長。背景裡的檔名、數字、網址，只在用來取代代稱時才寫進去，不要把背景裡的細節整段搬進來。有好幾件事時才用條列。
 - 草稿裡的程式碼、指令、路徑、錯誤訊息照原樣保留。
 - 用繁體中文（台灣用語），草稿裡的英文術語照原樣。
