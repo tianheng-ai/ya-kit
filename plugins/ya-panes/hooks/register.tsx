@@ -378,7 +378,7 @@ const skip = async ($: EngineInterface, q: number) => {
   await setRound($, now => (now ? toggleSkip(now, q) : now))
 }
 
-const settings = { isAutoSend: true, isThreads: true, isUsageLog: false }
+const settings = { isAutoSend: true, isThreads: true, isUsageLog: false, reviewModel: 'sonnet' as ReviewModel }
 
 const REFUSED: Record<string, string> = { dialog: '有東西佔著鍵盤（例如這個分頁或對話框）', no_composer: '這個 session 沒有輸入框', unanswered: '輸入框沒有回應' }
 
@@ -436,6 +436,9 @@ const sendAnyway = async ($: EngineInterface, surface: RenderSurface) => {
 
 const REVIEW_MODELS: ReviewModel[] = ['opus', 'sonnet']
 
+// The model the Review button uses, from /config, first; the other is the comparison offered after a review.
+const reviewOrder = (): ReviewModel[] => [settings.reviewModel, ...REVIEW_MODELS.filter(m => m !== settings.reviewModel)]
+
 // The session's prompts before the recent turns, each with the lines History keeps for it: what was asked and what Claude
 // did. The list History already read is used; with History and Outputs off, the transcript is read here.
 const earlierTurns = async ($: EngineInterface, recent: Prompt[]): Promise<EarlierTurn[]> => {
@@ -472,14 +475,27 @@ const reviewDraft = async ($: EngineInterface, model: ReviewModel, isAgain = fal
     const known = held?.draft === draft ? Object.values(held.by)[0]?.background : undefined
     const recent = known === undefined ? await lastTurns($).catch(() => []) : []
     const background = known ?? draftBackground(recent, await earlierTurns($, recent).catch(() => []))
-    const r = await $.model.complete({ model, prompt: promptReviewPrompt(draft, background), maxTokens: 4000, effort: 'medium' })
-    const parsed = r.isAnswered ? parsePromptReview(r.text) : undefined
-    if (!parsed) {
-      $.ui.toast(`Prompt：${MODEL_NAMES[model]} 的 review 失敗${r.isAnswered ? '（格式不對）' : `（${r.reason}）`}，可以再按一次`)
+    // The engine refuses to send to a model the account or its settings block (a rejection, not an answer): Opus then
+    // falls back to Sonnet, so the button still does something, and says why.
+    let used = model
+    let r = await $.model.complete({ model, prompt: promptReviewPrompt(draft, background), maxTokens: 4000, effort: 'medium' }).catch((err: unknown) => err as Error)
+    if (r instanceof Error && model === 'opus') {
+      $.ui.toast(`Prompt：Opus 不能用（${r.message}），改用 Sonnet review`)
+      used = 'sonnet'
+      await update($, promptBusy, () => 'review:sonnet')
+      r = await $.model.complete({ model: used, prompt: promptReviewPrompt(draft, background), maxTokens: 4000, effort: 'medium' }).catch((err: unknown) => err as Error)
+    }
+    if (r instanceof Error) {
+      $.ui.toast(`Prompt：${MODEL_NAMES[used]} 不能用（${r.message}）`)
       return
     }
-    const review = newReview(model, draft, new Date().toISOString(), parsed, background)
-    await update($, promptReviews, now => ({ draft, showing: model, by: { ...(now?.draft === draft ? now.by : {}), [model]: review } }))
+    const parsed = r.isAnswered ? parsePromptReview(r.text) : undefined
+    if (!parsed) {
+      $.ui.toast(`Prompt：${MODEL_NAMES[used]} 的 review 失敗${r.isAnswered ? '（格式不對）' : `（${r.reason}）`}，可以再按一次`)
+      return
+    }
+    const review = newReview(used, draft, new Date().toISOString(), parsed, background)
+    await update($, promptReviews, now => ({ draft, showing: used, by: { ...(now?.draft === draft ? now.by : {}), [used]: review } }))
   } finally {
     await update($, promptBusy, () => '')
   }
@@ -500,7 +516,11 @@ const rewriteDraft = async ($: EngineInterface, surface: RenderSurface) => {
   const draft = box && box !== review.rewrite ? box : review.draft
   await update($, promptBusy, () => 'rewrite')
   try {
-    const r = await $.model.complete({ model: review.model, prompt: rewritePrompt(review, draft), maxTokens: 4000, effort: 'medium' })
+    const r = await $.model.complete({ model: review.model, prompt: rewritePrompt(review, draft), maxTokens: 4000, effort: 'medium' }).catch((err: unknown) => err as Error)
+    if (r instanceof Error) {
+      $.ui.toast(`Prompt：${MODEL_NAMES[review.model]} 不能用（${r.message}），改寫沒有做`)
+      return
+    }
     const text = r.isAnswered ? cleanRewrite(r.text) : ''
     if (!text) {
       $.ui.toast(`Prompt：改寫失敗${r.isAnswered ? '（格式不對）' : `（${r.reason}）`}，可以再按一次`)
@@ -1380,6 +1400,7 @@ export const tabsOf = (options: Record<string, unknown>) => ({
   threads: false,
   prompt: options.promptTab !== false,
   autoSend: options.decideAutoSend !== false,
+  reviewModel: (String(options.reviewModel ?? '').trim().toLowerCase() === 'opus' ? 'opus' : 'sonnet') as ReviewModel,
 })
 
 const PANES = [
@@ -1408,6 +1429,7 @@ const startTabs = async ($: EngineInterface, tabs: ReturnType<typeof tabsOf>) =>
 export const register: Register = (on, options) => {
   const tabs = tabsOf(options)
   settings.isAutoSend = tabs.autoSend
+  settings.reviewModel = tabs.reviewModel
   settings.isThreads = tabs.threads
   settings.isUsageLog = options.usageLog === true
   const reads = tabs.history || tabs.outputs
@@ -1977,9 +1999,9 @@ export const register: Register = (on, options) => {
         <Text color="claude" bold>🔍 送出前先檢查提問</Text>
         <Text dimColor wrap="wrap">在主輸入框打好草稿，按「Review」。模型會找出 Claude 可能誤解的地方，有疑問的用選項問你，你選完再改寫，改好的版本會放回輸入框。</Text>
         <Box flexDirection="row" gap={2} marginTop={1}>
-          {REVIEW_MODELS.filter(model => model === 'opus' || held?.by.opus || held?.by[model]).map(model => (
-            <Button key={`prompt-review-${model}`} {...(busy || model !== 'opus' ? { plain: true as const, dimColor: true } : {})} onPress={() => { void reviewDraft($, model).catch(() => undefined) }}>
-              {held?.by[model] ? `${held.showing === model ? '●' : '○'} ${MODEL_NAMES[model]}` : model === 'opus' ? '🔍 Review（Opus）' : `🅱 用 ${MODEL_NAMES[model]} 對照`}
+          {reviewOrder().filter(model => model === settings.reviewModel || held?.by[settings.reviewModel] || held?.by[model]).map(model => (
+            <Button key={`prompt-review-${model}`} {...(busy || model !== settings.reviewModel ? { plain: true as const, dimColor: true } : {})} onPress={() => { void reviewDraft($, model).catch((err: unknown) => { $.ui.toast(`Prompt：review 出錯（${err instanceof Error ? err.message : String(err)}）`) }) }}>
+              {held?.by[model] ? `${held.showing === model ? '●' : '○'} ${MODEL_NAMES[model]}` : model === settings.reviewModel ? `🔍 Review（${MODEL_NAMES[model]}）` : `🅱 用 ${MODEL_NAMES[model]} 對照`}
             </Button>
           ))}
         </Box>
@@ -2047,11 +2069,11 @@ export const register: Register = (on, options) => {
             ) : null}
             <Box flexDirection="column" marginTop={1}>
               {busy ? null : (
-                <Button key="prompt-rewrite" onPress={() => { void rewriteDraft($, e.surface).catch(() => undefined) }}>
+                <Button key="prompt-rewrite" onPress={() => { void rewriteDraft($, e.surface).catch((err: unknown) => { $.ui.toast(`Prompt：改寫出錯（${err instanceof Error ? err.message : String(err)}）`) }) }}>
                   ✍️ 用 {MODEL_NAMES[review.model]} 改寫並放回輸入框{review.questions.length ? `（已答 ${answered}／${review.questions.length} 題）` : ''}
                 </Button>
               )}
-              {!busy ? <Button key="prompt-again" plain dimColor onPress={() => { void reviewDraft($, review.model, true).catch(() => undefined) }}>🔄 用 {MODEL_NAMES[review.model]} 重新 review 輸入框現在的草稿</Button> : null}
+              {!busy ? <Button key="prompt-again" plain dimColor onPress={() => { void reviewDraft($, review.model, true).catch((err: unknown) => { $.ui.toast(`Prompt：review 出錯（${err instanceof Error ? err.message : String(err)}）`) }) }}>🔄 用 {MODEL_NAMES[review.model]} 重新 review 輸入框現在的草稿</Button> : null}
             </Box>
             {review.rewrite ? (
               <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="success" paddingX={1}>
