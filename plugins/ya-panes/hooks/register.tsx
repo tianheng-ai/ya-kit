@@ -378,7 +378,7 @@ const skip = async ($: EngineInterface, q: number) => {
   await setRound($, now => (now ? toggleSkip(now, q) : now))
 }
 
-const settings = { isAutoSend: true, isThreads: true, isUsageLog: false, reviewModel: 'opus' as ReviewModel }
+const settings = { isAutoSend: true, isThreads: true, isUsageLog: false, reviewModel: 'sonnet' as ReviewModel }
 
 const REFUSED: Record<string, string> = { dialog: '有東西佔著鍵盤（例如這個分頁或對話框）', no_composer: '這個 session 沒有輸入框', unanswered: '輸入框沒有回應' }
 
@@ -1400,7 +1400,7 @@ export const tabsOf = (options: Record<string, unknown>) => ({
   threads: false,
   prompt: options.promptTab !== false,
   autoSend: options.decideAutoSend !== false,
-  reviewModel: (String(options.reviewModel ?? '').trim().toLowerCase() === 'sonnet' ? 'sonnet' : 'opus') as ReviewModel,
+  reviewModel: (String(options.reviewModel ?? '').trim().toLowerCase() === 'opus' ? 'opus' : 'sonnet') as ReviewModel,
 })
 
 const PANES = [

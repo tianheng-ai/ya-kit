@@ -19,7 +19,7 @@ claude plugin install ya-panes@ya-kit
 
 | 選項 | 預設 | 用途 |
 |---|---|---|
-| `reviewModel` | `opus` | Prompt 窗格的 Review 用哪個模型：`opus` 或 `sonnet`。Opus 不能用時會自動改用 Sonnet |
+| `reviewModel` | `sonnet` | Prompt 窗格的 Review 用哪個模型：`sonnet` 或 `opus`。宥安學員預設 Sonnet，比較省額度；改成 opus 後，Opus 不能用時會自動改用 Sonnet |
 
 ## 更新外掛
 
