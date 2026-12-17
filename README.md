@@ -15,6 +15,12 @@ claude plugin install ya-panes@ya-kit
 
 裝好後完全結束 Claude Desktop 再打開，開新對話就會看到窗格。
 
+## 設定
+
+| 選項 | 預設 | 用途 |
+|---|---|---|
+| `reviewModel` | `opus` | Prompt 窗格的 Review 用哪個模型：`opus` 或 `sonnet`。Opus 不能用時會自動改用 Sonnet |
+
 ## 更新外掛
 
 改完推到 main 之後，安裝嚮導的 `panel-panes.sh`、`panel-panes.ps1` 要改成新的 commit，學員才拿得到。

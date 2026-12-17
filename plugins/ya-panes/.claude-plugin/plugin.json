@@ -1,6 +1,6 @@
 {
   "name": "ya-panes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Three side panes for a Claude Code session, trimmed from session-panes 0.29.0: Decide turns what each reply asks of you into choices and writes your answer, Prompt reviews the draft in the prompt box and puts a clearer rewrite back, Outputs lists the artifacts, markdown files and PDFs the session made.",
   "types": "./types/index.d.ts",
   "license": "MIT",
@@ -32,8 +32,14 @@
     "promptTab": {
       "type": "boolean",
       "title": "Prompt tab",
-      "description": "Show the Prompt pane: press Review (Opus or Sonnet) to check the draft in the prompt box for what Claude could misread, answer its choices, and have it rewrite the draft back into the box for you to send.",
+      "description": "Show the Prompt pane: press Review to check the draft in the prompt box for what Claude could misread, answer its choices, and have it rewrite the draft back into the box for you to send.",
       "default": true
+    },
+    "reviewModel": {
+      "type": "string",
+      "title": "Prompt review model",
+      "description": "The model the Prompt pane's Review button uses: opus or sonnet. The other is offered as a comparison after a review. Sonnet costs less and suits plans where Opus is limited or not offered.",
+      "default": "opus"
     }
   }
 }
