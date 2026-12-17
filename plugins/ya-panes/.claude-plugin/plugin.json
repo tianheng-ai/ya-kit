@@ -1,6 +1,6 @@
 {
   "name": "ya-panes",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Three side panes for a Claude Code session, trimmed from session-panes 0.29.0: Decide turns what each reply asks of you into choices and writes your answer, Prompt reviews the draft in the prompt box and puts a clearer rewrite back, Outputs lists the artifacts, markdown files and PDFs the session made.",
   "types": "./types/index.d.ts",
   "license": "MIT",

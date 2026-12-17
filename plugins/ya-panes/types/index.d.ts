@@ -52,7 +52,7 @@ declare module 'claude-code' {
     }
   }
   interface PluginState {
-    handoff: {
+    'ya-panes': {
       prompts: Shaped<Prompt[]>
       summaries: Shaped<Record<string, string>>
       works: Shaped<Record<string, string>>
